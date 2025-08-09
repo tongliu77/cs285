@@ -16,7 +16,7 @@ def init_gpu(use_gpu=True, gpu_id=0):
 def set_device(gpu_id):
     torch.cuda.set_device(gpu_id)
 
-
+# 将NumPy数组转换为PyTorch张量，并将其移动到指定的设备（CPU或GPU）
 def from_numpy(*args, **kwargs):
     return torch.from_numpy(*args, **kwargs).float().to(device)
 

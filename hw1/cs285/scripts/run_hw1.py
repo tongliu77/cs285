@@ -25,9 +25,9 @@ from cs285.policies.loaded_gaussian_policy import LoadedGaussianPolicy
 MAX_NVIDEO = 2
 MAX_VIDEO_LEN = 40  # we overwrite this in the code below
 
-MJ_ENV_NAMES = ["Ant-v4", "Walker2d-v4", "HalfCheetah-v4", "Hopper-v4"]
+MJ_ENV_NAMES = ["Ant-v4", "Walker2d-v4", "HalfCheetah-v4", "Hopper-v4"]  #支持的MuJoCo环境（连续控制任务）
 
-
+#实现核心训练逻辑
 def run_training_loop(params):
     """
     Runs training with the specified parameters
@@ -70,11 +70,11 @@ def run_training_loop(params):
     MAX_VIDEO_LEN = params['ep_len']
 
     assert isinstance(env.action_space, gym.spaces.Box), "Environment must be continuous"
-    # Observation and action sizes
+    # 获取观测和动作的维度
     ob_dim = env.observation_space.shape[0]
     ac_dim = env.action_space.shape[0]
 
-    # simulation timestep, will be used for video saving
+    # 帧率
     if 'model' in dir(env):
         fps = 1/env.model.opt.timestep
     else:
@@ -93,7 +93,7 @@ def run_training_loop(params):
         learning_rate=params['learning_rate'],
     )
 
-    # replay buffer
+    # 存储轨迹 也是把类给实例化了 
     replay_buffer = ReplayBuffer(params['max_replay_buffer_size'])
 
     #######################
@@ -113,6 +113,7 @@ def run_training_loop(params):
     total_envsteps = 0
     start_time = time.time()
 
+    #BC一次 dagger多次
     for itr in range(params['n_iter']):
         print("\n\n********** Iteration %i ************"%itr)
 
@@ -132,19 +133,23 @@ def run_training_loop(params):
             # TODO: collect `params['batch_size']` transitions
             # HINT: use utils.sample_trajectories
             # TODO: implement missing parts of utils.sample_trajectory
-            paths, envsteps_this_batch = TODO
+            paths, envsteps_this_batch = utils.sample_trajectories(
+                env, actor, params['batch_size'], params['ep_len'])
 
-            # relabel the collected obs with actions from a provided expert policy
+            # 重新标记动作
             if params['do_dagger']:
                 print("\nRelabelling collected observations with labels from an expert policy...")
 
                 # TODO: relabel collected obsevations (from our policy) with labels from expert policy
                 # HINT: query the policy (using the get_action function) with paths[i]["observation"]
                 # and replace paths[i]["action"] with these expert labels
-                paths = TODO
+                for path in paths: # 每条path是一个字典
+                    observations = path["observation"]
+                    expert_actions = expert_policy.get_action(observations)
+                    path["action"] = expert_actions
 
         total_envsteps += envsteps_this_batch
-        # add collected data to replay buffer
+        # 将收集的轨迹添加到缓冲区
         replay_buffer.add_rollouts(paths)
 
         # train agent (using sampled data from replay buffer)
@@ -152,16 +157,18 @@ def run_training_loop(params):
         training_logs = []
         for _ in range(params['num_agent_train_steps_per_iter']):
 
-          # TODO: sample some data from replay_buffer
-          # HINT1: how much data = params['train_batch_size']
-          # HINT2: use np.random.permutation to sample random indices
-          # HINT3: return corresponding data points from each array (i.e., not different indices from each array)
-          # for imitation learning, we only need observations and actions.  
-          ob_batch, ac_batch = TODO
+            # TODO: sample some data from replay_buffer
+            # HINT1: how much data = params['train_batch_size']
+            # HINT2: use np.random.permutation to sample random indices 随机打乱顺序
+            # HINT3: return corresponding data points from each array (i.e., not different indices from each array)
+            # for imitation learning, we only need observations and actions.  
+            indices = np.random.permutation(len(replay_buffer))[:params['train_batch_size']]
+            ob_batch = replay_buffer.obs[indices]
+            ac_batch = replay_buffer.acs[indices]
 
           # use the sampled data to train an agent
-          train_log = actor.update(ob_batch, ac_batch)
-          training_logs.append(train_log)
+            train_log = actor.update(ob_batch, ac_batch)
+            training_logs.append(train_log)
 
         # log/save
         print('\nBeginning logging procedure...')
@@ -180,7 +187,7 @@ def run_training_loop(params):
                     video_title='eval_rollouts')
 
         if log_metrics:
-            # save eval metrics
+            # 保存指标
             print("\nCollecting data for eval...")
             eval_paths, eval_envsteps_this_batch = utils.sample_trajectories(
                 env, actor, params['eval_batch_size'], params['ep_len'])
@@ -205,17 +212,23 @@ def run_training_loop(params):
             print('\nSaving agent params')
             actor.save('{}/policy_itr_{}.pt'.format(params['logdir'], itr))
 
-
+#定义一个main函数作为程序的入口
 def main():
     import argparse
+    #定义和解析命令行参数
     parser = argparse.ArgumentParser()
+    #专家策略文件路径
     parser.add_argument('--expert_policy_file', '-epf', type=str, required=True)  # relative to where you're running this script from
+    #专家数据文件路径
     parser.add_argument('--expert_data', '-ed', type=str, required=True) #relative to where you're running this script from
+    #环境名称
     parser.add_argument('--env_name', '-env', type=str, help=f'choices: {", ".join(MJ_ENV_NAMES)}', required=True)
+    #实验名称
     parser.add_argument('--exp_name', '-exp', type=str, default='pick an experiment name', required=True)
     parser.add_argument('--do_dagger', action='store_true')
-    parser.add_argument('--ep_len', type=int)
+    parser.add_argument('--ep_len', type=int) # episode length, if not specified, will be set to env.spec.max_episode_steps 默认为环境的最大时间步 可通过命令行覆盖
 
+    #训练的超参数
     parser.add_argument('--num_agent_train_steps_per_iter', type=int, default=1000)  # number of gradient steps for training policy (per iter in n_iter)
     parser.add_argument('--n_iter', '-n', type=int, default=1)
 
@@ -225,18 +238,19 @@ def main():
     parser.add_argument('--train_batch_size', type=int,
                         default=100)  # number of sampled data points to be used per gradient/train step
 
+    #神经网络的架构
     parser.add_argument('--n_layers', type=int, default=2)  # depth, of policy to be learned
     parser.add_argument('--size', type=int, default=64)  # width of each layer, of policy to be learned
     parser.add_argument('--learning_rate', '-lr', type=float, default=5e-3)  # LR for supervised learning
-
+    #日志记录和硬件选项：
     parser.add_argument('--video_log_freq', type=int, default=5)
     parser.add_argument('--scalar_log_freq', type=int, default=1)
     parser.add_argument('--no_gpu', '-ngpu', action='store_true')
     parser.add_argument('--which_gpu', type=int, default=0)
     parser.add_argument('--max_replay_buffer_size', type=int, default=1000000)
     parser.add_argument('--save_params', action='store_true')
-    parser.add_argument('--seed', type=int, default=1)
-    args = parser.parse_args()
+    parser.add_argument('--seed', type=int, default=1)#随机种子 确保可复现性
+    args = parser.parse_args()#解析命令行参数
 
     # convert args to dictionary
     params = vars(args)
@@ -258,6 +272,7 @@ def main():
     data_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), '../../data')
     if not (os.path.exists(data_path)):
         os.makedirs(data_path)
+    #格式化日志目录名称
     logdir = logdir_prefix + args.exp_name + '_' + args.env_name + '_' + time.strftime("%d-%m-%Y_%H-%M-%S")
     logdir = os.path.join(data_path, logdir)
     params['logdir'] = logdir

@@ -16,7 +16,7 @@ from cs285.infrastructure import pytorch_util as ptu
 def sample_trajectory(env, policy, max_path_length, render=False):
     """Sample a rollout in the environment from a policy."""
     
-    # initialize env for the beginning of a new rollout
+    # 初始化环境
     ob =  env.reset() # TODO: initial observation after resetting the env
 
     # init vars
@@ -33,15 +33,15 @@ def sample_trajectory(env, policy, max_path_length, render=False):
             image_obs.append(cv2.resize(img, dsize=(250, 250), interpolation=cv2.INTER_CUBIC))
     
         # TODO use the most recent ob to decide what to do
-        ac = TODO # HINT: this is a numpy array
+        ac = policy.get_action(ob) # policy是传进来的参数
         ac = ac[0]
 
         # TODO: take that action and get reward and next ob
-        next_ob, rew, done, _ = TODO
+        next_ob, rew, done, _ = env.step(ac) # HINT: next_ob.shape = (1, obs_dim)
         
         # TODO rollout can end due to done, or due to max_path_length
         steps += 1
-        rollout_done = TODO # HINT: this is either 0 or 1
+        rollout_done = done or (steps >= max_path_length) # HINT: this is either 0 or 1
         
         # record result of taking that action
         obs.append(ob)
@@ -80,9 +80,9 @@ def sample_trajectories(env, policy, min_timesteps_per_batch, max_path_length, r
 
     return paths, timesteps_this_batch
 
-
+# 收集固定数量的轨迹
 def sample_n_trajectories(env, policy, ntraj, max_path_length, render=False):
-    """Collect ntraj rollouts."""
+    """Collect n traj rollouts."""
 
     paths = []
     for i in range(ntraj):
@@ -95,7 +95,7 @@ def sample_n_trajectories(env, policy, ntraj, max_path_length, render=False):
 ########################################
 ########################################
 
-
+# 将轨迹字典列表转化为numpy数组
 def convert_listofrollouts(paths, concat_rew=True):
     """
         Take a list of rollout dictionaries
@@ -104,6 +104,7 @@ def convert_listofrollouts(paths, concat_rew=True):
     """
     observations = np.concatenate([path["observation"] for path in paths])
     actions = np.concatenate([path["action"] for path in paths])
+    # 特殊判断一下reward的类型 
     if concat_rew:
         rewards = np.concatenate([path["reward"] for path in paths])
     else:
@@ -116,7 +117,8 @@ def convert_listofrollouts(paths, concat_rew=True):
 ########################################
 ########################################
             
-
+# 监控训练进度和评估策略性能
+# 训练轨迹列表 评估轨迹列表
 def compute_metrics(paths, eval_paths):
     """Compute metrics for logging."""
 
@@ -149,5 +151,5 @@ def compute_metrics(paths, eval_paths):
 ############################################
 
 
-def get_pathlength(path):
+def get_pathlength(path): #用于跟踪步数
     return len(path["reward"])
